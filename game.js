@@ -20,6 +20,7 @@ const EXPERIMENTS = [
     icon: '💧',
     difficulty: 'basic',
     difficultyLabel: 'Cơ bản',
+    questionCount: 3,
     ingredientName: 'Nước (H₂O)',
     ingredientColor: 0x4488ff,
     ingredientType: 'sphere',
@@ -45,6 +46,7 @@ const EXPERIMENTS = [
     icon: '💎',
     difficulty: 'medium',
     difficultyLabel: 'Trung bình',
+    questionCount: 4,
     ingredientName: 'Than đá (Carbon)',
     ingredientColor: 0x1a1a1a,
     ingredientType: 'rock',
@@ -70,6 +72,7 @@ const EXPERIMENTS = [
     icon: '🔮',
     difficulty: 'medium',
     difficultyLabel: 'Trung bình',
+    questionCount: 4,
     ingredientName: 'Cát (SiO₂)',
     ingredientColor: 0xcdb87d,
     ingredientType: 'particles',
@@ -95,6 +98,7 @@ const EXPERIMENTS = [
     icon: '⚔️',
     difficulty: 'advanced',
     difficultyLabel: 'Nâng cao',
+    questionCount: 5,
     ingredientName: 'Quặng Sắt (Fe₂O₃)',
     ingredientColor: 0x884422,
     ingredientType: 'rock',
@@ -120,6 +124,7 @@ const EXPERIMENTS = [
     icon: '🏺',
     difficulty: 'advanced',
     difficultyLabel: 'Nâng cao',
+    questionCount: 5,
     ingredientName: 'Đất Sét',
     ingredientColor: 0x8B6914,
     ingredientType: 'blob',
@@ -175,12 +180,11 @@ const audio = new AudioEngine();
 let lastTempTick = 0;
 let nodalReachedPlayed = false;
 
-// Quiz State
-let quizCurrentLevel = 0;
-let quizCurrentQuestion = 0;
-let quizScore = 0;
-let quizAnswered = false;
-let quizAnswers = []; // track user answers
+// In-Game Quiz State
+let gameQuizPool = [];       // shuffled question pool
+let gameQuizIndex = 0;       // current position in pool
+let gameCorrectCount = 0;    // correct answers in current experiment
+let gameQuizAnswered = false; // locked after answering
 
 // Background Music (external file)
 let bgmElement = null;
@@ -968,7 +972,7 @@ function showScreen(screenId) {
 
   // --- Audio: SFX only (BGM from external file) ---
   audio.playWhoosh();
-  if (screenId === 'result-screen' || screenId === 'quiz-result-screen') {
+  if (screenId === 'result-screen') {
     audio.playSuccess();
   }
 }
@@ -1009,21 +1013,6 @@ function setupUI() {
     resetExperiment();
   });
 
-  // Temperature slider
-  const slider = document.getElementById('temp-slider');
-  slider.addEventListener('input', (e) => {
-    const val = parseInt(e.target.value);
-    setTemperature(val);
-  });
-
-  // Transform button
-  document.getElementById('btn-transform').addEventListener('click', () => {
-    if (currentExperiment && currentTemp >= currentExperiment.nodalPoint && !transformed) {
-      audio.playClick();
-      triggerTransformation();
-    }
-  });
-
   // Retry
   document.getElementById('btn-retry').addEventListener('click', () => {
     audio.playClick();
@@ -1039,50 +1028,10 @@ function setupUI() {
     startExperiment(nextIndex);
   });
 
-  // === QUIZ UI SETUP ===
-
-  // Quiz mode button
-  document.getElementById('btn-quiz-mode').addEventListener('click', () => {
-    audio.init();
+  // In-game quiz: next question button
+  document.getElementById('btn-igq-next').addEventListener('click', () => {
     audio.playClick();
-    playBGM(); // Start background music if available
-    showScreen('quiz-select-screen');
-    generateQuizLevelCards();
-  });
-
-  // Quiz back button
-  document.getElementById('btn-quiz-back').addEventListener('click', () => {
-    audio.playClick();
-    showScreen('intro-screen');
-  });
-
-  // Quiz exit
-  document.getElementById('btn-quiz-exit').addEventListener('click', () => {
-    audio.playClick();
-    showScreen('quiz-select-screen');
-  });
-
-  // Quiz next question
-  document.getElementById('btn-quiz-next').addEventListener('click', () => {
-    audio.playClick();
-    quizNextQuestion();
-  });
-
-  // Quiz result buttons
-  document.getElementById('btn-quiz-retry').addEventListener('click', () => {
-    audio.playClick();
-    startQuizLevel(quizCurrentLevel);
-  });
-
-  document.getElementById('btn-quiz-next-level').addEventListener('click', () => {
-    audio.playClick();
-    const nextLevel = (quizCurrentLevel + 1) % QUIZ_LEVELS.length;
-    startQuizLevel(nextLevel);
-  });
-
-  document.getElementById('btn-quiz-home').addEventListener('click', () => {
-    audio.playClick();
-    showScreen('intro-screen');
+    gameQuizNext();
   });
 }
 
@@ -1098,7 +1047,7 @@ function generateExperimentCards() {
       <span class="card-icon">${exp.icon}</span>
       <div class="card-title">${exp.name}</div>
       <div class="card-subtitle">${exp.subtitle}</div>
-      <span class="card-difficulty ${exp.difficulty}">${exp.difficultyLabel}</span>
+      <span class="card-difficulty ${exp.difficulty}">${exp.difficultyLabel} · ${exp.questionCount} câu</span>
     `;
     card.addEventListener('click', () => {
       audio.playClick();
@@ -1121,16 +1070,19 @@ function startExperiment(index) {
   currentTemp = 0;
   transformed = false;
   nodalReachedPlayed = false;
+  gameCorrectCount = 0;
+  gameQuizAnswered = false;
 
   // Create 3D objects
   createIngredient(currentExperiment);
   createResult(currentExperiment);
 
-  // Reset UI
-  const slider = document.getElementById('temp-slider');
-  slider.max = currentExperiment.maxTemp;
-  slider.value = 0;
+  // Build shuffled question pool from all levels
+  const allQuestions = QUIZ_LEVELS.flatMap(level => level.questions);
+  gameQuizPool = shuffleArray([...allQuestions]);
+  gameQuizIndex = 0;
 
+  // Reset UI
   document.getElementById('experiment-name').textContent =
     `${currentExperiment.icon} ${currentExperiment.name}`;
 
@@ -1148,14 +1100,9 @@ function startExperiment(index) {
   document.getElementById('degree-safe').style.flexGrow = safePercent / 25;
   document.getElementById('degree-nodal').style.flexGrow = (100 - safePercent) / 25;
 
-  // Reset button
-  const btn = document.getElementById('btn-transform');
-  btn.classList.remove('ready');
-  btn.disabled = true;
-  btn.innerHTML = '<span class="btn-icon">⚡</span> CHƯA ĐẠT ĐIỂM NÚT';
-
-  // Reset instruction
-  document.getElementById('instruction-toast').textContent = 'Kéo thanh nhiệt độ để tăng lượng 🔥';
+  // Update score badge
+  document.getElementById('game-score-badge').textContent =
+    `🔥 0/${currentExperiment.questionCount}`;
 
   setTemperature(0);
 
@@ -1172,6 +1119,13 @@ function startExperiment(index) {
 
   // Camera animation
   animateCamera(new THREE.Vector3(0, 2.5, 5.5), new THREE.Vector3(0, 1.2, 0));
+
+  // Reset and show quiz panel
+  document.getElementById('ingame-quiz-panel').style.display = '';
+  document.getElementById('btn-igq-next').style.background = '';
+
+  // Show first quiz question
+  showGameQuestion();
 }
 
 function resetExperiment() {
@@ -1198,17 +1152,15 @@ function setTemperature(temp) {
 
   // --- Audio: temperature tick & fire intensity ---
   if (currentExperiment) {
-    // Play tick sound every 5 degrees
     if (Math.abs(temp - lastTempTick) >= 5) {
       audio.playTempTick(temp, currentExperiment.maxTemp);
       lastTempTick = temp;
     }
-    // Update fire ambience intensity
     audio.setFireIntensity(temp / currentExperiment.maxTemp);
   }
 
   // Update display
-  document.getElementById('temp-value').textContent = temp;
+  document.getElementById('temp-value').textContent = Math.round(temp);
 
   // Update bar fill
   if (currentExperiment) {
@@ -1228,7 +1180,7 @@ function setTemperature(temp) {
     // Update degree description
     const degreeDesc = document.getElementById('degree-description');
     if (temp === 0) {
-      degreeDesc.textContent = 'Tăng nhiệt độ từ từ để quan sát sự biến đổi...';
+      degreeDesc.textContent = 'Trả lời đúng câu hỏi để tích lũy nhiệt lượng...';
     } else if (temp < currentExperiment.nodalPoint * 0.3) {
       degreeDesc.textContent = `🟢 Đang trong khoảng "Độ" — ${currentExperiment.ingredientName} chưa có biến đổi về chất`;
     } else if (temp < currentExperiment.nodalPoint * 0.7) {
@@ -1236,31 +1188,165 @@ function setTemperature(temp) {
     } else if (temp < currentExperiment.nodalPoint) {
       degreeDesc.textContent = `🟠 SẮP ĐẠT ĐIỂM NÚT! Lượng đang tiến đến giới hạn của Độ...`;
     } else {
-      degreeDesc.textContent = `🔴 ĐÃ VƯỢT ĐIỂM NÚT! Sẵn sàng cho BƯỚC NHẢY — sự biến đổi về chất!`;
-    }
-
-    // Update transform button
-    const btn = document.getElementById('btn-transform');
-    if (temp >= currentExperiment.nodalPoint && !transformed) {
-      btn.classList.add('ready');
-      btn.disabled = false;
-      btn.innerHTML = '<span class="btn-icon">⚡</span> KÍCH HOẠT BƯỚC NHẢY!';
-
-      // Audio: nodal point reached
-      if (!nodalReachedPlayed) {
-        audio.playNodalReached();
-        nodalReachedPlayed = true;
-      }
-
-      // Instruction
-      document.getElementById('instruction-toast').textContent =
-        '⚡ Đã đạt Điểm Nút! Nhấn nút để kích hoạt Bước Nhảy!';
-    } else if (!transformed) {
-      btn.classList.remove('ready');
-      btn.disabled = true;
-      btn.innerHTML = '<span class="btn-icon">⚡</span> CHƯA ĐẠT ĐIỂM NÚT';
+      degreeDesc.textContent = `🔴 ĐÃ VƯỢT ĐIỂM NÚT! Sẵn sàng cho BƯỚC NHẢY!`;
     }
   }
+}
+
+// =============================================
+// IN-GAME QUIZ SYSTEM
+// =============================================
+function shuffleArray(arr) {
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+function getNextQuestion() {
+  if (gameQuizIndex >= gameQuizPool.length) {
+    // Reshuffle if we run out
+    gameQuizPool = shuffleArray([...gameQuizPool]);
+    gameQuizIndex = 0;
+  }
+  return gameQuizPool[gameQuizIndex++];
+}
+
+function showGameQuestion() {
+  gameQuizAnswered = false;
+  const q = getNextQuestion();
+
+  // Store current question for answer checking
+  window._currentGameQuestion = q;
+
+  // Question number display
+  document.getElementById('igq-question-number').textContent = `Câu ${q.id}`;
+  document.getElementById('igq-question-text').textContent = q.question;
+
+  // Re-animate question card
+  const card = document.getElementById('igq-question-card');
+  card.style.animation = 'none';
+  card.offsetHeight;
+  card.style.animation = 'fadeInUp 0.4s ease-out';
+
+  // Generate option buttons
+  const optionsContainer = document.getElementById('igq-options');
+  optionsContainer.innerHTML = '';
+
+  ['A', 'B', 'C', 'D'].forEach((letter) => {
+    const btn = document.createElement('button');
+    btn.className = 'igq-option-btn';
+    btn.innerHTML = `
+      <span class="option-letter">${letter}</span>
+      <span class="option-text">${q.options[letter]}</span>
+    `;
+    btn.addEventListener('click', () => handleGameAnswer(letter, btn));
+    optionsContainer.appendChild(btn);
+  });
+
+  // Hide feedback
+  document.getElementById('igq-feedback').classList.remove('visible');
+}
+
+function handleGameAnswer(selectedLetter, selectedBtn) {
+  if (gameQuizAnswered) return;
+  gameQuizAnswered = true;
+
+  const q = window._currentGameQuestion;
+  const isCorrect = selectedLetter === q.answer;
+
+  if (isCorrect) {
+    gameCorrectCount++;
+    selectedBtn.classList.add('correct');
+    audio.playSuccess();
+
+    // Calculate temperature increment
+    const tempPerAnswer = currentExperiment.nodalPoint / currentExperiment.questionCount;
+    const newTemp = Math.min(
+      tempPerAnswer * gameCorrectCount,
+      currentExperiment.maxTemp
+    );
+
+    // Animate temperature increase
+    animateTemperature(currentTemp, newTemp);
+
+    // Update score badge
+    document.getElementById('game-score-badge').textContent =
+      `🔥 ${gameCorrectCount}/${currentExperiment.questionCount}`;
+  } else {
+    selectedBtn.classList.add('wrong');
+    audio.playNodalReached();
+  }
+
+  // Disable all options and reveal correct answer
+  const allBtns = document.querySelectorAll('.igq-option-btn');
+  allBtns.forEach(btn => {
+    btn.classList.add('disabled');
+    const letter = btn.querySelector('.option-letter').textContent;
+    if (letter === q.answer && !isCorrect) {
+      btn.classList.add('correct-reveal');
+    }
+  });
+
+  // Show feedback
+  const feedback = document.getElementById('igq-feedback');
+  document.getElementById('igq-feedback-icon').textContent = isCorrect ? '✅' : '❌';
+  document.getElementById('igq-feedback-text').textContent =
+    isCorrect
+      ? `Chính xác! +${Math.round(currentExperiment.nodalPoint / currentExperiment.questionCount)}°C`
+      : `Sai rồi! Đáp án đúng: ${q.answer}`;
+  document.getElementById('igq-feedback-text').style.color =
+    isCorrect ? 'var(--accent-green)' : '#ef4444';
+  document.getElementById('igq-explanation').textContent = q.explanation;
+
+  // Update next button text
+  const isComplete = gameCorrectCount >= currentExperiment.questionCount;
+  document.getElementById('btn-igq-next').textContent =
+    isComplete ? '⚡ KÍCH HOẠT BƯỚC NHẢY!' : 'Câu tiếp theo →';
+
+  if (isComplete) {
+    document.getElementById('btn-igq-next').style.background =
+      'linear-gradient(135deg, var(--fire-orange), var(--fire-red))';
+  }
+
+  feedback.classList.add('visible');
+}
+
+function gameQuizNext() {
+  if (gameCorrectCount >= currentExperiment.questionCount) {
+    // All correct answers achieved → trigger transformation!
+    document.getElementById('ingame-quiz-panel').style.display = 'none';
+
+    // Audio: nodal point reached
+    if (!nodalReachedPlayed) {
+      audio.playNodalReached();
+      nodalReachedPlayed = true;
+    }
+
+    setTimeout(() => triggerTransformation(), 500);
+  } else {
+    // Show next question
+    showGameQuestion();
+  }
+}
+
+function animateTemperature(from, to) {
+  const duration = 800;
+  const startTime = performance.now();
+
+  function tick() {
+    const elapsed = performance.now() - startTime;
+    const t = Math.min(elapsed / duration, 1);
+    const eased = t * (2 - t); // ease-out quad
+    const current = from + (to - from) * eased;
+    setTemperature(current);
+
+    if (t < 1) {
+      requestAnimationFrame(tick);
+    }
+  }
+  tick();
 }
 
 // =============================================
@@ -1272,11 +1358,8 @@ function triggerTransformation() {
 
   const exp = currentExperiment;
 
-  // Disable controls during transformation
-  const btn = document.getElementById('btn-transform');
-  btn.disabled = true;
-  btn.innerHTML = '<span class="btn-icon">✨</span> ĐANG BIẾN ĐỔI...';
-  btn.classList.remove('ready');
+  // Hide quiz panel during transformation
+  document.getElementById('ingame-quiz-panel').style.display = 'none';
 
   // 1. Screen shake
   document.body.classList.add('shake');
@@ -1458,212 +1541,7 @@ function onResize() {
   renderer.setSize(window.innerWidth, window.innerHeight);
 }
 
-// =============================================
-// QUIZ SYSTEM
-// =============================================
-function generateQuizLevelCards() {
-  const grid = document.getElementById('quiz-level-grid');
-  grid.innerHTML = '';
 
-  QUIZ_LEVELS.forEach((level, index) => {
-    const card = document.createElement('div');
-    card.className = 'quiz-level-card';
-    card.style.animationDelay = `${index * 0.15}s`;
-    card.style.background = level.bgGradient;
-    card.style.borderColor = level.borderColor;
-    card.innerHTML = `
-      <span class="level-icon">${level.icon}</span>
-      <div class="level-name" style="color: ${level.color}">${level.name}</div>
-      <div class="level-subtitle">${level.subtitle}</div>
-      <span class="level-count" style="color: ${level.color}; border-color: ${level.borderColor}">${level.questions.length} câu hỏi</span>
-    `;
-    card.addEventListener('click', () => {
-      audio.playClick();
-      startQuizLevel(index);
-    });
-    card.addEventListener('mouseenter', () => {
-      audio.playHover();
-    });
-    grid.appendChild(card);
-  });
-}
-
-function startQuizLevel(levelIndex) {
-  quizCurrentLevel = levelIndex;
-  quizCurrentQuestion = 0;
-  quizScore = 0;
-  quizAnswered = false;
-  quizAnswers = [];
-
-  const level = QUIZ_LEVELS[levelIndex];
-
-  showScreen('quiz-play-screen');
-
-  document.getElementById('quiz-level-badge').textContent =
-    `${level.icon} ${level.name}`;
-  document.getElementById('quiz-level-badge').style.borderColor = level.borderColor;
-
-  showQuizQuestion();
-}
-
-function showQuizQuestion() {
-  const level = QUIZ_LEVELS[quizCurrentLevel];
-  const questions = level.questions;
-  const q = questions[quizCurrentQuestion];
-  quizAnswered = false;
-
-  // Progress
-  const total = questions.length;
-  const progress = ((quizCurrentQuestion) / total) * 100;
-  document.getElementById('quiz-progress-fill').style.width = `${progress}%`;
-  document.getElementById('quiz-progress-text').textContent =
-    `${quizCurrentQuestion + 1}/${total}`;
-
-  // Score
-  document.getElementById('quiz-score').textContent =
-    `⭐ ${quizScore}/${quizCurrentQuestion}`;
-
-  // Question
-  document.getElementById('quiz-question-number').textContent =
-    `Câu ${q.id}`;
-  document.getElementById('quiz-question-text').textContent = q.question;
-
-  // Re-animate question card
-  const card = document.getElementById('quiz-question-card');
-  card.style.animation = 'none';
-  card.offsetHeight; // trigger reflow
-  card.style.animation = 'fadeInUp 0.4s ease-out';
-
-  // Options
-  const optionsContainer = document.getElementById('quiz-options');
-  optionsContainer.innerHTML = '';
-
-  ['A', 'B', 'C', 'D'].forEach((letter, i) => {
-    const btn = document.createElement('button');
-    btn.className = 'quiz-option-btn';
-    btn.style.animationDelay = `${i * 0.08}s`;
-    btn.innerHTML = `
-      <span class="option-letter">${letter}</span>
-      <span class="option-text">${q.options[letter]}</span>
-    `;
-    btn.addEventListener('click', () => handleQuizAnswer(letter, btn));
-    optionsContainer.appendChild(btn);
-  });
-
-  // Hide feedback
-  document.getElementById('quiz-feedback').classList.remove('visible');
-}
-
-function handleQuizAnswer(selectedLetter, selectedBtn) {
-  if (quizAnswered) return;
-  quizAnswered = true;
-
-  const level = QUIZ_LEVELS[quizCurrentLevel];
-  const q = level.questions[quizCurrentQuestion];
-  const isCorrect = selectedLetter === q.answer;
-
-  quizAnswers.push({
-    questionId: q.id,
-    selected: selectedLetter,
-    correct: q.answer,
-    isCorrect
-  });
-
-  if (isCorrect) {
-    quizScore++;
-    selectedBtn.classList.add('correct');
-    audio.playSuccess();
-  } else {
-    selectedBtn.classList.add('wrong');
-    audio.playNodalReached(); // dramatic wrong sound
-  }
-
-  // Disable all options and reveal correct answer
-  const allBtns = document.querySelectorAll('.quiz-option-btn');
-  allBtns.forEach(btn => {
-    btn.classList.add('disabled');
-    const letter = btn.querySelector('.option-letter').textContent;
-    if (letter === q.answer && !isCorrect) {
-      btn.classList.add('correct-reveal');
-    }
-  });
-
-  // Show feedback
-  const feedback = document.getElementById('quiz-feedback');
-  document.getElementById('quiz-feedback-icon').textContent =
-    isCorrect ? '✅' : '❌';
-  document.getElementById('quiz-feedback-text').textContent =
-    isCorrect ? 'Chính xác!' : `Sai rồi! Đáp án đúng: ${q.answer}`;
-  document.getElementById('quiz-feedback-text').style.color =
-    isCorrect ? 'var(--accent-green)' : '#ef4444';
-  document.getElementById('quiz-explanation').textContent = q.explanation;
-
-  // Update next button text
-  const isLast = quizCurrentQuestion >= level.questions.length - 1;
-  document.getElementById('btn-quiz-next').textContent =
-    isLast ? 'Xem kết quả →' : 'Câu tiếp theo →';
-
-  feedback.classList.add('visible');
-
-  // Update score
-  document.getElementById('quiz-score').textContent =
-    `⭐ ${quizScore}/${quizCurrentQuestion + 1}`;
-}
-
-function quizNextQuestion() {
-  const level = QUIZ_LEVELS[quizCurrentLevel];
-  quizCurrentQuestion++;
-
-  if (quizCurrentQuestion >= level.questions.length) {
-    showQuizResult();
-  } else {
-    showQuizQuestion();
-  }
-}
-
-function showQuizResult() {
-  const level = QUIZ_LEVELS[quizCurrentLevel];
-  const total = level.questions.length;
-  const percent = Math.round((quizScore / total) * 100);
-
-  showScreen('quiz-result-screen');
-  audio.playSuccess();
-
-  // Stars
-  let stars = '';
-  if (percent >= 90) stars = '⭐⭐⭐';
-  else if (percent >= 70) stars = '⭐⭐';
-  else if (percent >= 50) stars = '⭐';
-  else stars = '💪';
-
-  document.getElementById('quiz-result-stars').textContent = stars;
-  document.getElementById('score-correct').textContent = quizScore;
-  document.getElementById('score-total').textContent = total;
-  document.getElementById('quiz-result-percent').textContent = `${percent}%`;
-
-  // Badge with level info
-  document.getElementById('quiz-result-badge').textContent =
-    `${level.icon} ${level.name} — KẾT QUẢ`;
-  document.getElementById('quiz-result-badge').style.borderColor = level.borderColor;
-  document.getElementById('quiz-result-badge').style.color = level.color;
-
-  // Message
-  let message = '';
-  if (percent === 100) message = '"Hoàn hảo! Bạn đã nắm vững kiến thức phép biện chứng duy vật!"';
-  else if (percent >= 80) message = '"Xuất sắc! Kiến thức triết học của bạn rất vững vàng."';
-  else if (percent >= 60) message = '"Khá tốt! Hãy ôn lại thêm để đạt điểm cao hơn."';
-  else if (percent >= 40) message = '"Cần cố gắng thêm! Hãy đọc lại lý thuyết và thử lại."';
-  else message = '"Đừng nản chí! Mọi sự tích lũy về lượng sẽ dẫn đến thay đổi về chất."';
-  document.getElementById('quiz-result-message').textContent = message;
-
-  // Next level button
-  const nextLevel = (quizCurrentLevel + 1) % QUIZ_LEVELS.length;
-  document.getElementById('btn-quiz-next-level').textContent =
-    `${QUIZ_LEVELS[nextLevel].icon} ${QUIZ_LEVELS[nextLevel].name} →`;
-
-  // Fill progress to 100%
-  document.getElementById('quiz-progress-fill').style.width = '100%';
-}
 
 // =============================================
 // BACKGROUND MUSIC (External File)
