@@ -1120,9 +1120,10 @@ function startExperiment(index) {
   // Camera animation
   animateCamera(new THREE.Vector3(0, 2.5, 5.5), new THREE.Vector3(0, 1.2, 0));
 
-  // Reset and show quiz panel
+  // Reset and show quiz panel, hide inspect button
   document.getElementById('ingame-quiz-panel').style.display = '';
   document.getElementById('btn-igq-next').style.background = '';
+  document.getElementById('btn-inspect-done').style.display = 'none';
 
   // Show first quiz question
   showGameQuestion();
@@ -1420,13 +1421,20 @@ function triggerTransformation() {
     }
   }, 1000);
 
-  // 6. Hide overlay and show results
+  // 6. Hide overlay, show inspect button (let user rotate 3D object)
   setTimeout(() => {
     overlay.classList.remove('active');
   }, 2500);
 
   setTimeout(() => {
-    showResultScreen();
+    // Show "view result" button instead of auto-navigating
+    const inspectBtn = document.getElementById('btn-inspect-done');
+    inspectBtn.style.display = 'flex';
+    // Click the button inside
+    inspectBtn.querySelector('.btn-view-result').onclick = () => {
+      inspectBtn.style.display = 'none';
+      showResultScreen();
+    };
   }, 3000);
 }
 

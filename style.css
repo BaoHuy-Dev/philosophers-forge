@@ -735,6 +735,37 @@ html, body {
   font-size: 0.9rem !important;
 }
 
+/* 3D Inspect Pause Button */
+.btn-inspect-done {
+  position: absolute;
+  bottom: 40px;
+  left: 50%;
+  transform: translateX(-50%);
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  z-index: 30;
+  animation: fadeInUp 0.6s ease-out;
+}
+
+.inspect-hint {
+  padding: 10px 24px;
+  background: rgba(255, 170, 0, 0.1);
+  border: 1px solid rgba(255, 170, 0, 0.25);
+  border-radius: var(--radius-xl);
+  font-size: 0.9rem;
+  color: var(--fire-yellow);
+  font-weight: 500;
+  backdrop-filter: blur(10px);
+  animation: pulseGlow 2.5s ease-in-out infinite;
+}
+
+.btn-view-result {
+  padding: 16px 36px !important;
+  font-size: 1.1rem !important;
+  animation: pulseGlow 2s ease-in-out infinite;
+}
+
 /* =============================================
    RESULT SCREEN
    ============================================= */
